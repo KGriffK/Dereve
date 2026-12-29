@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17142b">
+  <title>Dereve · a machine for getting lost</title>
+  <meta name="description" content="Dereve casts a hexagram and points you somewhere within 45 minutes. A psychogeography toy for wandering.">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="app">
+    <section class="panel" id="panel" data-view="setup" aria-label="Dereve">
+      <header>
+        <h1>Dereve</h1>
+        <p class="tagline">A machine for getting lost</p>
+      </header>
+
+      <!-- SETUP VIEW -->
+      <div id="setup">
+
+        <section class="step" id="step-where" data-state="open">
+          <div class="step__head">
+            <h2 class="label"><span class="numeral">i</span> Where are you, roughly?</h2>
+            <span class="step__summary" id="sum-where"></span>
+            <button class="step__edit" id="edit-where" type="button" hidden>edit</button>
+          </div>
+          <div class="collapse"><div class="collapse__inner" id="body-where"><div class="collapse__pad">
+            <button id="locate" class="btn" type="button">find me</button>
+            <p id="locStatus" class="note" role="status" aria-live="polite">Or touch the map where you are, or where you wish you were.</p>
+          </div></div></div>
+        </section>
+
+        <section class="step" id="step-what" data-state="open">
+          <div class="step__head">
+            <h2 class="label"><span class="numeral">ii</span> What's on your mind?</h2>
+            <span class="step__summary" id="sum-what"></span>
+            <button class="step__edit" id="edit-what" type="button" hidden>edit</button>
+          </div>
+          <div class="collapse"><div class="collapse__inner" id="body-what"><div class="collapse__pad">
+            <div class="tabs" role="tablist" aria-label="What to bring">
+              <button class="tab" role="tab" id="tab-words" aria-controls="pane-words" aria-selected="true" type="button">a question</button>
+              <button class="tab" role="tab" id="tab-scribble" aria-controls="pane-scribble" aria-selected="false" type="button" tabindex="-1">a drawing</button>
+              <button class="tab" role="tab" id="tab-void" aria-controls="pane-void" aria-selected="false" type="button" tabindex="-1">silence</button>
+            </div>
+
+            <div class="pane" id="pane-words" role="tabpanel" aria-labelledby="tab-words">
+              <label for="words" class="note note--top">Hold something in mind, or don't. Write a few words if you like. Nobody else reads them. Press Enter or the arrow, or pick a suggestion, to go on.</label>
+              <div class="promptline">
+                <input id="words" type="text" maxlength="120" autocomplete="off" placeholder="what am I avoiding? · a spiral · full fathom five">
+                <button class="go" id="goWords" type="button" aria-label="Continue">&gt;</button>
+              </div>
+              <div class="chiprow">
+                <div class="chips" id="chips" aria-label="Suggestions"></div>
+                <button id="moreChips" class="chip chip--more" type="button" aria-label="Show other suggestions">others</button>
+              </div>
+            </div>
+
+            <div class="pane" id="pane-scribble" role="tabpanel" aria-labelledby="tab-scribble" hidden>
+              <p class="note note--top">Draw whatever. A shape, a squiggle, a small disaster.</p>
+              <canvas id="pad" width="320" height="320" aria-label="Drawing box. Draw any shape. The side the ink leans toward, and how much of it there is, steers the drift."></canvas>
+              <div class="row">
+                <button id="undo" class="btn btn--small" type="button">undo</button>
+                <button class="go go--inline" id="goScribble" type="button" aria-label="Continue">&gt;</button>
+              </div>
+              <p class="note">The top of the box is north. Ink that leans one way pulls you that way. More ink asks for more distance. A closed loop asks for somewhere held and round.</p>
+            </div>
+
+            <div class="pane" id="pane-void" role="tabpanel" aria-labelledby="tab-void" hidden>
+              <p class="note note--top">No question. The coins get tossed anyway, and the universe gets to ask.</p>
+              <button class="go go--inline" id="goVoid" type="button" aria-label="Continue">&gt;</button>
+            </div>
+
+            <p id="whatStatus" class="note" role="status" aria-live="polite"></p>
+          </div></div></div>
+        </section>
+
+        <section class="step" id="step-how">
+          <h2 class="label"><span class="numeral">iii</span> How far shall we wander?</h2>
+          <div class="modes" role="radiogroup" aria-label="Travel mode">
+            <label><input type="radio" name="mode" value="foot" checked><span>on foot</span></label>
+            <label><input type="radio" name="mode" value="bike"><span>by bike</span></label>
+          </div>
+          <label for="minutes" class="range">
+            up to <output id="minutesOut">45</output> minutes
+            <input id="minutes" type="range" min="10" max="45" step="5" value="45">
+          </label>
+          <p class="note">The faint ring on the map shows how far that might reach.</p>
+        </section>
+
+        <button id="drift" class="btn btn--big" type="button">drift</button>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </div>
+
+      <!-- RESULT VIEW -->
+      <section id="result" class="result" aria-live="polite">
+        <button id="back" class="back" type="button">← change the question</button>
+
+        <div class="figures" id="figures"></div>
+
+        <div id="rBody" class="fade" hidden>
+          <h2 id="rHexName" class="hexname" tabindex="-1"></h2>
+          <p id="rHexLine" class="hexline"></p>
+          <p id="rBecoming" class="becoming" hidden></p>
+
+          <div class="place">
+            <p class="label">Where it points</p>
+            <p id="rWhat" class="place__what"></p>
+            <p id="rDist" class="place__dist"></p>
+            <p id="rWhy" class="place__why"></p>
+          </div>
+
+          <div class="maps">
+            <p class="label">Take it to a map</p>
+            <div class="send">
+              <a id="gMaps" class="btn btn--primary" target="_blank" rel="noopener noreferrer">Google Maps</a>
+              <a id="aMaps" class="btn btn--primary" target="_blank" rel="noopener noreferrer">Apple Maps</a>
+              <a id="oMaps" class="btn btn--primary" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>
+            </div>
+            <label class="check"><input type="checkbox" id="withRoute"> <span>with directions from where I am</span></label>
+            <div class="row">
+              <button id="copy" class="btn btn--small" type="button">copy coordinates</button>
+              <button id="share" class="btn btn--small" type="button" hidden>share</button>
+              <button id="again" class="btn btn--small" type="button">somewhere else</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <p class="label">A card for the way</p>
+            <p id="rCard"></p>
+          </div>
+          <div class="card">
+            <p class="label">A question for when you arrive</p>
+            <p id="rArrival"></p>
+          </div>
+
+          <details class="reading-box">
+            <summary class="label">How it was read</summary>
+            <ul id="rReading" class="reading"></ul>
+          </details>
+
+          <div class="keep">
+            <label for="note" class="label">After you go</label>
+            <textarea id="note" rows="3" maxlength="600" placeholder="What did you find? What did you feel? Kept on this device only."></textarea>
+            <div class="row">
+              <button id="keep" class="btn btn--small" type="button">keep this drift</button>
+              <span id="keepStatus" class="note" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <details id="journalBox" class="journal-box">
+        <summary class="label">Wanderings <span id="journalCount"></span></summary>
+        <p class="note">Saved only in this browser. Nothing is uploaded.</p>
+        <ul id="journal" class="journal"></ul>
+        <button id="forgetAll" class="btn btn--small" type="button" hidden>forget everything</button>
+      </details>
+
+      <footer class="foot">
+        <p>The map is a suggestion, and the law is not. Stay off private land, mind the traffic, tell someone where you are going, and turn back if it stops feeling good. Dereve picks destinations, and your map app picks the actual route.</p>
+        <p>Map data © OpenStreetMap contributors. Places and paths come from the Overpass API, which sees the area around you and around your destination. Heights come from Open-Meteo, which sees your position rounded to about 100 metres plus a few candidate spots. Hexagram readings are original short paraphrases. <a href="https://github.com/" target="_blank" rel="noopener noreferrer">Source on GitHub</a></p>
+      </footer>
+    </section>
+
+    <div id="map" class="map" role="application" aria-label="Map"></div>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
