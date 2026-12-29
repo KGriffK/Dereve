@@ -3,10 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com; connect-src https://overpass-api.de https://overpass.kumi.systems https://api.open-meteo.com; base-uri 'none'; form-action 'none'">
   <meta name="theme-color" content="#17142b">
   <title>Dereve · a machine for getting lost</title>
   <meta name="description" content="Dereve casts a hexagram and points you somewhere within 45 minutes. A psychogeography toy for wandering.">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Dereve · a machine for getting lost">
+  <meta property="og:description" content="Cast a hexagram and drift somewhere within 45 minutes of where you stand.">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -16,6 +22,8 @@
         <h1>Dereve</h1>
         <p class="tagline">A machine for getting lost</p>
       </header>
+
+      <noscript><p class="note">Dereve needs JavaScript to cast the coins and find places. Please turn it on for this page.</p></noscript>
 
       <!-- SETUP VIEW -->
       <div id="setup">
@@ -59,7 +67,7 @@
 
             <div class="pane" id="pane-scribble" role="tabpanel" aria-labelledby="tab-scribble" hidden>
               <p class="note note--top">Draw whatever. A shape, a squiggle, a small disaster.</p>
-              <canvas id="pad" width="320" height="320" aria-label="Drawing box. Draw any shape. The side the ink leans toward, and how much of it there is, steers the drift."></canvas>
+              <canvas id="pad" width="320" height="320" role="img" aria-label="Drawing box. Draw any shape. The side the ink leans toward, and how much of it there is, steers the drift."></canvas>
               <div class="row">
                 <button id="undo" class="btn btn--small" type="button">undo</button>
                 <button class="go go--inline" id="goScribble" type="button" aria-label="Continue">&gt;</button>
@@ -76,17 +84,21 @@
           </div></div></div>
         </section>
 
-        <section class="step" id="step-how">
-          <h2 class="label"><span class="numeral">iii</span> How far shall we wander?</h2>
-          <div class="modes" role="radiogroup" aria-label="Travel mode">
-            <label><input type="radio" name="mode" value="foot" checked><span>on foot</span></label>
-            <label><input type="radio" name="mode" value="bike"><span>by bike</span></label>
+        <section class="step" id="step-how" data-state="open">
+          <div class="step__head">
+            <h2 class="label"><span class="numeral">iii</span> How far shall we wander?</h2>
           </div>
-          <label for="minutes" class="range">
-            up to <output id="minutesOut">45</output> minutes
-            <input id="minutes" type="range" min="10" max="45" step="5" value="45">
-          </label>
-          <p class="note">The faint ring on the map shows how far that might reach.</p>
+          <div class="step__body">
+            <div class="modes" role="radiogroup" aria-label="Travel mode">
+              <label><input type="radio" name="mode" value="foot" checked><span>on foot</span></label>
+              <label><input type="radio" name="mode" value="bike"><span>by bike</span></label>
+            </div>
+            <label for="minutes" class="range">
+              up to <output id="minutesOut">45</output> minutes
+              <input id="minutes" type="range" min="10" max="45" step="5" value="45">
+            </label>
+            <p class="note">The faint ring on the map shows how far that might reach.</p>
+          </div>
         </section>
 
         <button id="drift" class="btn btn--big" type="button">drift</button>
@@ -94,15 +106,15 @@
       </div>
 
       <!-- RESULT VIEW -->
-      <section id="result" class="result" aria-live="polite">
-        <button id="back" class="back" type="button">← change the question</button>
+      <section id="result" class="result" aria-label="Your drift">
+        <button id="back" class="back" type="button">← back to setup</button>
 
         <div class="figures" id="figures"></div>
+        <p id="rStatus" class="status status--result" role="status" aria-live="polite"></p>
 
         <div id="rBody" class="fade" hidden>
           <h2 id="rHexName" class="hexname" tabindex="-1"></h2>
           <p id="rHexLine" class="hexline"></p>
-          <p id="rBecoming" class="becoming" hidden></p>
 
           <div class="place">
             <p class="label">Where it points</p>
@@ -125,6 +137,8 @@
               <button id="again" class="btn btn--small" type="button">somewhere else</button>
             </div>
           </div>
+
+          <p id="rBecoming" class="becoming" hidden></p>
 
           <div class="card">
             <p class="label">A card for the way</p>
@@ -152,22 +166,28 @@
       </section>
 
       <details id="journalBox" class="journal-box">
-        <summary class="label">Wanderings <span id="journalCount"></span></summary>
+        <summary class="label">Drifts <span id="journalCount"></span></summary>
         <p class="note">Saved only in this browser. Nothing is uploaded.</p>
         <ul id="journal" class="journal"></ul>
-        <button id="forgetAll" class="btn btn--small" type="button" hidden>forget everything</button>
+        <p id="journalStatus" class="note" role="status" aria-live="polite"></p>
+        <div class="row">
+          <button id="exportJournal" class="btn btn--small" type="button" hidden>export</button>
+          <button id="importBtn" class="btn btn--small" type="button">import</button>
+          <input id="importJournal" type="file" accept="application/json,.json" hidden>
+          <button id="forgetAll" class="btn btn--small" type="button" hidden>forget everything</button>
+        </div>
       </details>
 
       <footer class="foot">
         <p>The map is a suggestion, and the law is not. Stay off private land, mind the traffic, tell someone where you are going, and turn back if it stops feeling good. Dereve picks destinations, and your map app picks the actual route.</p>
-        <p>Map data © OpenStreetMap contributors. Places and paths come from the Overpass API, which sees the area around you and around your destination. Heights come from Open-Meteo, which sees your position rounded to about 100 metres plus a few candidate spots. Hexagram readings are original short paraphrases. <a href="https://github.com/KGriffK/Dereve" target="_blank" rel="noopener noreferrer">Source on GitHub</a></p>
+        <p>Map data © OpenStreetMap contributors. Places and paths come from the Overpass API (overpass-api.de, or overpass.kumi.systems if the first is busy), which sees the area around you and around your destination. Heights come from Open-Meteo, which sees your position rounded to about 100 metres plus a few candidate spots. If you open a map with directions, that map app receives your starting point and the destination. Hexagram readings are original short paraphrases. Source on GitHub: <a href="https://github.com/KGriffK/Dereve" target="_blank" rel="noopener noreferrer">https://github.com/KGriffK/Dereve</a></p>
       </footer>
     </section>
 
-    <div id="map" class="map" role="application" aria-label="Map"></div>
+    <div id="map" class="map" role="region" aria-label="Map"></div>
   </main>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script src="app.js"></script>
 </body>
 </html>

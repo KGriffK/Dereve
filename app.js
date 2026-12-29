@@ -18,6 +18,7 @@
   const ELEVATION_API = 'https://api.open-meteo.com/v1/elevation';
   const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   const STORE_KEY = 'dereve.journal.v1';
+  const SESSION_KEY = 'dereve.session.v1';   // the open result and its draft note, for this tab only
   const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const isMobile = () => window.matchMedia('(max-width: 800px)').matches;
 
@@ -208,12 +209,12 @@
   };
 
   const LEXICON = {
-    water: ['water', 'river', 'canal', 'rain', 'wet', 'damp', 'sea', 'lake', 'flow', 'tide', 'spring', 'loss', 'absence', 'release', 'fathom', 'tempest', 'tide'],
+    water: ['water', 'river', 'canal', 'rain', 'wet', 'damp', 'sea', 'lake', 'flow', 'tide', 'spring', 'loss', 'absence', 'release', 'fathom', 'tempest'],
     green: ['green', 'tree', 'grass', 'moss', 'garden', 'park', 'wild', 'quiet', 'leaf', 'forest', 'weed', 'growth', 'grow', 'love', 'calm', 'rose', 'bee'],
     old: ['old', 'ancient', 'history', 'ruin', 'church', 'saint', 'memory', 'past', 'ancestor', 'remember', 'shadow', 'secret', 'ghost', 'grave', 'hermit', 'hermetic', 'alchemy', 'stone'],
     art: ['art', 'paint', 'weird', 'strange', 'dream', 'color', 'colour', 'statue', 'mural', 'surreal', 'joy', 'beauty', 'symbol', 'sigil', 'stage', 'music', 'poet', 'magician'],
     high: ['high', 'up', 'sky', 'tower', 'view', 'cloud', 'bird', 'climb', 'hill', 'lonely', 'hope', 'clarity', 'perspective', 'star', 'above', 'moon'],
-    food: ['food', 'hungry', 'hunger', 'eat', 'coffee', 'tea', 'beer', 'cake', 'bread', 'thirst', 'drink', 'comfort', 'warm', 'snack'],
+    food: ['food', 'hungry', 'hunger', 'eat', 'coffee', 'tea', 'beer', 'cake', 'bread', 'thirst', 'drink', 'comfort', 'warm', 'snack', 'restaurant'],
     threshold: ['door', 'bridge', 'stair', 'step', 'tunnel', 'cross', 'edge', 'border', 'threshold', 'gate', 'under', 'pass', 'change', 'avoid', 'fear', 'afraid', 'decision', 'choose', 'leave', 'permit', 'triplicate', 'form', 'zigzag', 'arch'],
     nowhere: ['nothing', 'empty', 'lost', 'void', 'liminal', 'blank', 'gap', 'waste', 'bench', 'rest', 'wait', 'missing', 'tired', 'stuck', 'pending', 'hold', 'review'],
     enclosure: ['circle', 'round', 'square', 'centre', 'center', 'hub', 'plaza', 'middle', 'child', 'play', 'home', 'belong', 'family', 'safe', 'spiral', 'hexagon', 'ouroboros', 'monad'],
@@ -223,7 +224,19 @@
   const COMPASS_WORDS = { north: 0, northeast: Math.PI / 4, east: Math.PI / 2, southeast: 3 * Math.PI / 4, south: Math.PI, southwest: 5 * Math.PI / 4, west: 3 * Math.PI / 2, northwest: 7 * Math.PI / 4 };
   const FAR_WORDS = ['far', 'distant', 'away', 'remote'];
   const NEAR_WORDS = ['near', 'close', 'nearby', 'local'];
-  const wordMatch = (tok, stem) => tok === stem || (stem.length >= 4 && tok.startsWith(stem));
+  // Words that begin like a stem but mean something else: "restaurant" is not "rest", "start" is not "star".
+  const NOT_PREFIX = {
+    rest: ['restaurant', 'restless'],
+    star: ['start', 'starv', 'stare', 'staring', 'stark'],
+    past: ['pasta', 'pastr', 'pastur'],
+    close: ['closed', 'closet', 'closure'],
+    pass: ['passion', 'passiv', 'passeng'],
+    form: ['formal', 'format', 'formula'],
+    wait: ['waiter', 'waitress'],
+    gate: ['gateau'],
+  };
+  const wordMatch = (tok, stem) => tok === stem ||
+    (stem.length >= 4 && tok.startsWith(stem) && !(NOT_PREFIX[stem] || []).some((w) => tok.startsWith(w)));
 
   // ---------- suggestions (shown one row at a time) ----------
   const SUGGESTIONS = {
@@ -300,6 +313,7 @@
   // ---------- state ----------
   const state = {
     origin: null,        // {lat, lon}
+    accuracy: null,      // metres, when the position came from the device
     tab: 'words',
     salt: 0,
     strokes: [],         // arrays of {x,y} normalised 0..1
@@ -314,9 +328,9 @@
     panel: $('panel'), back: $('back'),
     locate: $('locate'), locStatus: $('locStatus'),
     words: $('words'), chips: $('chips'), moreChips: $('moreChips'), pad: $('pad'), undo: $('undo'),
-    doneWhat: null, whatStatus: $('whatStatus'),
+    whatStatus: $('whatStatus'),
     minutes: $('minutes'), minutesOut: $('minutesOut'),
-    drift: $('drift'), status: $('status'),
+    drift: $('drift'), status: $('status'), rStatus: $('rStatus'),
     figures: $('figures'), rBody: $('rBody'),
     rHexName: $('rHexName'), rHexLine: $('rHexLine'), rBecoming: $('rBecoming'),
     rWhat: $('rWhat'), rDist: $('rDist'), rWhy: $('rWhy'), rCard: $('rCard'), rArrival: $('rArrival'), rReading: $('rReading'),
@@ -324,6 +338,7 @@
     copy: $('copy'), share: $('share'), again: $('again'),
     note: $('note'), keep: $('keep'), keepStatus: $('keepStatus'),
     journalCount: $('journalCount'), journal: $('journal'), forgetAll: $('forgetAll'),
+    journalStatus: $('journalStatus'), exportJournal: $('exportJournal'), importBtn: $('importBtn'), importJournal: $('importJournal'),
   };
   const getMode = () => document.querySelector('input[name="mode"]:checked').value;
   const currentMaxKm = () => (SPEED_KMH[getMode()] * Number(el.minutes.value) / 60) * DETOUR;
@@ -342,6 +357,7 @@
   }
   function reopenSection(key, focus) {
     const s = SECTIONS[key];
+    clearTimeout(s.timer); clearTimeout(s.scrollTimer);     // a fold still waiting to happen must not undo this
     s.root.dataset.state = 'open';
     s.inner.inert = false;
     s.summary.textContent = '';
@@ -350,9 +366,11 @@
   }
   // Collapse after a short pause so the change can be seen. On phones, drift the reader down to the next part.
   function finishSection(key, text) {
-    setTimeout(() => {
+    const s = SECTIONS[key];
+    clearTimeout(s.timer); clearTimeout(s.scrollTimer);
+    s.timer = setTimeout(() => {
       collapseSection(key, text);
-      if (isMobile()) setTimeout(() => $(SECTIONS[key].next).scrollIntoView({ behavior: 'smooth', block: 'start' }), REDUCED ? 0 : 400);
+      if (isMobile()) s.scrollTimer = setTimeout(() => $(s.next).scrollIntoView({ behavior: 'smooth', block: 'start' }), REDUCED ? 0 : 400);
     }, REDUCED ? 0 : 700);
   }
   Object.keys(SECTIONS).forEach((k) => SECTIONS[k].edit.addEventListener('click', () => reopenSection(k, true)));
@@ -369,6 +387,23 @@
   const memoryLayer = L.layerGroup().addTo(map);
   window.addEventListener('resize', () => map.invalidateSize());
 
+  // Map colours live in style.css (the --m-* variables on .map), so the lines drawn here match the legend and pins.
+  const mapCss = getComputedStyle($('map'));
+  const mapColor = (name, fallback) => mapCss.getPropertyValue(name).trim() || fallback;
+  const COLOR = { you: mapColor('--m-you', '#6f9bff'), dest: mapColor('--m-dest', '#ffb870'), bike: mapColor('--m-bike', '#5aaef0'), trail: mapColor('--m-trail', '#6fd08f') };
+
+  // A hint on the map itself, for anyone who sees the map before the panel (phones, mostly). Gone once you are placed.
+  const HintControl = L.Control.extend({
+    options: { position: 'bottomleft' },
+    onAdd() {
+      const div = L.DomUtil.create('div', 'map-hint');
+      div.textContent = 'Touch the map where you are, or use "find me".';
+      return div;
+    },
+  });
+  let hint = new HintControl().addTo(map);
+  const removeHint = () => { if (hint) { hint.remove(); hint = null; } };
+
   const youIcon = L.divIcon({ className: '', html: '<div class="pin-you"></div>', iconSize: [14, 14], iconAnchor: [7, 7] });
   const destIcon = L.divIcon({ className: '', html: '<div class="pin-dest"></div>', iconSize: [22, 22], iconAnchor: [11, 11] });
   const memoryIcon = L.divIcon({ className: '', html: '<div class="pin-memory"></div>', iconSize: [10, 10], iconAnchor: [5, 5] });
@@ -380,7 +415,8 @@
     layers.clearLayers();
     if (!state.origin) return;
     const o = state.origin;
-    L.circle([o.lat, o.lon], { radius: currentMaxKm() * 1000, color: '#e8912e', weight: 1.5, opacity: 0.55, dashArray: '2 8', fillColor: '#e8912e', fillOpacity: 0.04, interactive: false }).addTo(layers);
+    L.circle([o.lat, o.lon], { radius: currentMaxKm() * 1000, color: COLOR.dest, weight: 1.5, opacity: 0.55, dashArray: '2 8', fillColor: COLOR.dest, fillOpacity: 0.04, interactive: false }).addTo(layers);
+    if (state.accuracy) L.circle([o.lat, o.lon], { radius: state.accuracy, color: COLOR.you, weight: 1, opacity: 0.5, fillColor: COLOR.you, fillOpacity: 0.12, interactive: false }).addTo(layers);
     L.marker([o.lat, o.lon], { icon: youIcon, keyboard: false }).addTo(layers);
   }
 
@@ -388,9 +424,11 @@
   const commons = { on: true, key: '', layer: L.layerGroup().addTo(map), timer: null, ctl: null };
   const paths = { on: true, key: '', layer: L.layerGroup().addTo(map) };
   const pathRenderer = L.canvas({ padding: 0.3 });
-  const BIKE_STYLE = { color: '#2f8fd6', weight: 2, opacity: 0.55, lineCap: 'round', renderer: pathRenderer, interactive: false };
-  const TRAIL_STYLE = { color: '#3a9a5b', weight: 1.8, opacity: 0.65, dashArray: '1 5', lineCap: 'round', renderer: pathRenderer, interactive: false };
+  const BIKE_STYLE = { color: COLOR.bike, weight: 2, opacity: 0.6, lineCap: 'round', renderer: pathRenderer, interactive: false };
+  const TRAIL_STYLE = { color: COLOR.trail, weight: 1.8, opacity: 0.7, dashArray: '1 5', lineCap: 'round', renderer: pathRenderer, interactive: false };
   let bgChain = Promise.resolve();      // background layers load one after another, to be kind to Overpass
+  // Background layers cover the longest reach the slider allows for this mode, so moving the slider never queries again.
+  const bgReachM = () => SPEED_KMH[getMode()] * Number(el.minutes.max) / 60 * DETOUR * 1000;
   const COMMON_LEGEND = [['lib', 'libraries'], ['green', 'parks and gardens'], ['arts', 'museums and theatres'], ['water', 'fountains and viewpoints'], ['folk', 'community places']];
   const CommonsControl = L.Control.extend({
     options: { position: 'topright' },
@@ -454,7 +492,7 @@
   }
   async function loadCommons() {
     if (!commons.on || !state.origin) return;
-    const o = state.origin, r = Math.round(clamp(currentMaxKm() * 1000, 1500, 4000));
+    const o = state.origin, r = Math.round(clamp(bgReachM(), 1500, 4000));
     const key = `${o.lat.toFixed(3)},${o.lon.toFixed(3)},${r}`;
     if (key === commons.key) return;
     const at = `(around:${r},${o.lat.toFixed(5)},${o.lon.toFixed(5)})`;
@@ -467,7 +505,7 @@
       const lat = e.lat ?? e.center?.lat, lon = e.lon ?? e.center?.lon, t = e.tags || {};
       const c = lat == null ? null : classifyCommon(t);
       if (!c) return;
-      const icon = L.divIcon({ className: '', html: `<span class="common common--${c[0]}" style="--d:${(Math.random() * 4).toFixed(2)}s"></span>`, iconSize: [12, 12], iconAnchor: [6, 6] });
+      const icon = L.divIcon({ className: '', html: `<span class="common common--${c[0]}"></span>`, iconSize: [12, 12], iconAnchor: [6, 6] });
       const tip = document.createElement('span');
       tip.textContent = t.name ? `${t.name} · ${c[1]}` : c[1];
       L.marker([lat, lon], { icon, keyboard: false, riseOnHover: true }).bindTooltip(tip, { direction: 'top', offset: [0, -6], className: 'poem-tip' }).addTo(commons.layer);
@@ -477,7 +515,7 @@
   // Dedicated bike lanes and walking trails near you. Sidewalks and crossings are left out.
   async function loadPaths() {
     if (!paths.on || !state.origin) return;
-    const o = state.origin, r = Math.round(clamp(currentMaxKm() * 1000, 1500, 3500));
+    const o = state.origin, r = Math.round(clamp(bgReachM(), 1500, 3500));
     const key = `${o.lat.toFixed(3)},${o.lon.toFixed(3)},${r}`;
     if (key === paths.key) return;
     const at = `(around:${r},${o.lat.toFixed(5)},${o.lon.toFixed(5)})`;
@@ -498,11 +536,14 @@
     }
   }
 
-  function setOrigin(lat, lon, how) {
+  function setOrigin(lat, lon, how, accuracy) {
     state.origin = { lat, lon };
+    state.accuracy = how === 'gps' && Number.isFinite(accuracy) ? accuracy : null;
+    removeHint();
     drawYou();
     flyOrSet([lat, lon], 14);
-    el.locStatus.textContent = how === 'gps' ? 'Found you, roughly.' : 'You are now standing where you touched.';
+    const within = state.accuracy && state.accuracy < 1000 ? `Found you, to within about ${Math.max(5, Math.round(state.accuracy / 5) * 5)} m.` : 'Found you, roughly.';
+    el.locStatus.textContent = how === 'gps' ? within : 'You are now standing where you touched.';
     state.last = null;
     scheduleCommons();
     finishSection('where', how === 'gps' ? 'found you' : 'where you touched');
@@ -514,7 +555,7 @@
     if (!navigator.geolocation) { el.locStatus.textContent = 'This browser cannot find you. Touch the map instead.'; return; }
     el.locStatus.textContent = 'Looking for you…';
     navigator.geolocation.getCurrentPosition(
-      (pos) => setOrigin(pos.coords.latitude, pos.coords.longitude, 'gps'),
+      (pos) => setOrigin(pos.coords.latitude, pos.coords.longitude, 'gps', pos.coords.accuracy),
       (err) => { el.locStatus.textContent = (err.code === 1 ? 'You said no, and that is fine. ' : 'Could not find you. ') + 'Touch the map to say where you are.'; },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
     );
@@ -528,6 +569,7 @@
   }
   el.back.addEventListener('click', () => {
     if (state.busy) return;
+    clearSession();
     setView('setup');
     if (isMobile()) el.panel.scrollIntoView({ block: 'start' });
   });
@@ -549,18 +591,23 @@
   tabs.forEach((t, i) => {
     t.addEventListener('click', () => selectTab(t.id.replace('tab-', '')));
     t.addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-      const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+      let next;
+      if (e.key === 'ArrowRight') next = tabs[(i + 1) % tabs.length];
+      else if (e.key === 'ArrowLeft') next = tabs[(i - 1 + tabs.length) % tabs.length];
+      else if (e.key === 'Home') next = tabs[0];
+      else if (e.key === 'End') next = tabs[tabs.length - 1];
+      else return;
+      e.preventDefault();
       next.focus(); next.click();
     });
   });
 
   // ---------- suggestion chips: one row, with "others" for a fresh batch ----------
   let deck = [], deckPos = 0, shownChips = 1;
-  function addToWords(text) {
-    const cur = el.words.value.trim().replace(/[,·]\s*$/, '');
-    el.words.value = cur ? cur + ' · ' + text : text;
-    el.words.focus();
+  // A suggestion replaces whatever is in the box, then carries on, so what you see summarised is what was read.
+  function useSuggestion(text) {
+    el.words.value = text;
+    completeWhat();
   }
   function renderChips(advance) {
     if (advance) deckPos += shownChips;
@@ -569,7 +616,7 @@
     deck.slice(deckPos, deckPos + 14).forEach((text) => {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'chip'; b.textContent = text; b.title = text;
-      b.addEventListener('click', () => { addToWords(text); completeWhat(); });
+      b.addEventListener('click', () => useSuggestion(text));
       el.chips.appendChild(b);
     });
     // keep only what fits on one row (skip when hidden, since nothing can be measured)
@@ -579,16 +626,17 @@
     shownChips = Math.max(1, el.chips.children.length);
   }
   el.moreChips.addEventListener('click', () => renderChips(true));
-  window.addEventListener('resize', () => renderChips(false));
+  let chipTimer = null;
+  window.addEventListener('resize', () => { clearTimeout(chipTimer); chipTimer = setTimeout(() => renderChips(false), 150); });
 
   // ---------- range and mode ----------
   function onReach() {
     el.minutesOut.textContent = el.minutes.value;
     if (el.panel.dataset.view === 'setup') drawYou();
-    scheduleCommons();
   }
   el.minutes.addEventListener('input', onReach);
-  document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener('change', onReach));
+  // Only a change of mode changes what the background layers cover.
+  document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener('change', () => { onReach(); scheduleCommons(); }));
 
   // ---------- drawing box ----------
   const ctx = el.pad.getContext('2d');
@@ -632,14 +680,16 @@
 
   // ---------- turning input into an "intent" ----------
   function intentFromWords(raw) {
-    const lower = raw.toLowerCase();
+    // Strip accents so "café" reads as "cafe", and join split compass words so "south-west" and "south west" both work.
+    const lower = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      .replace(/\b(north|south)[\s-]+(east|west)\b/g, '$1$2');
     if (!lower.trim()) return null;
     const toks = lower.replace(/[^a-z\s-]/g, ' ').split(/[\s-]+/).filter(Boolean);
     const marks = lower.replace(/[a-z\s-]/g, '');              // symbols, ASCII art and accented letters
     const intent = { seed: 'w:' + [...toks].sort().join(' ') + '|' + marks, bearing: null, dist: null, cats: [], reading: [] };
     const phrase = ' ' + toks.join(' ') + ' ';
     for (const t of toks) {
-      if (t in COMPASS_WORDS && intent.bearing === null) {
+      if (Object.hasOwn(COMPASS_WORDS, t) && intent.bearing === null) {
         intent.bearing = COMPASS_WORDS[t];
         intent.reading.push(`"${t}" turned you toward the ${compassName(intent.bearing)}.`);
       }
@@ -843,7 +893,7 @@
       for (const radius of tier.radii) {
         let found;
         try { found = await searchTier(origin, target, tier.cats, radius, minKm, maxKm, barrierP); }
-        catch { return { place: null, note: 'The place directory could not be reached, so this is a bare coordinate. Check it is not a lake.' }; }
+        catch { return { place: null, barriersOk: false, note: 'The place directory could not be reached, so this is a bare coordinate. Check it is not a lake.' }; }
         if (!found.length) continue;
 
         const ranked = found.map((c) => ({ ...c, score: baseScore(c, radius) })).sort((a, b) => b.score - a.score).slice(0, 10);
@@ -857,10 +907,10 @@
         if (place.dz != null && Math.abs(place.dz) >= 10) why.push(`${place.dz > 0 ? 'a climb' : 'a descent'} of about ${Math.round(Math.abs(place.dz) / 5) * 5} m`);
         const barriers = await barrierP;
         if (barriers.ok) why.push('no motorway in the way');
-        return { place, why, note: tier.note };
+        return { place, why, note: tier.note, barriersOk: barriers.ok };
       }
     }
-    return { place: null, note: 'Nothing was found out there, so this is a bare coordinate. Check it is not a lake.' };
+    return { place: null, barriersOk: false, note: 'Nothing was found out there, so this is a bare coordinate. Check it is not a lake.' };
   }
 
   // ---------- hexagram drawing ----------
@@ -905,8 +955,10 @@
     if (state.tab === 'void' && !rerolled) state.voidSeed = String(Date.now()) + Math.random();
     const seed = state.tab === 'void' ? 'v:' + state.voidSeed : intent.seed;
 
-    state.busy = true; el.drift.disabled = true; el.again.disabled = true;
-    el.status.textContent = pick(Math.random, WAITING);
+    state.busy = true; setBusy(true);
+    const waiting = pick(Math.random, WAITING);
+    el.status.textContent = waiting;
+    let failed = false;
     try {
       const mode = getMode();
       const minutes = Number(el.minutes.value);
@@ -944,11 +996,17 @@
 
       // 3. the ritual, in parallel with the search for a real place
       const ritual = showCast(lines, primary, related);
+      el.rStatus.textContent = waiting;           // the setup view (and its status line) is hidden from here on
+      ritual.then(() => { if (state.busy) el.rStatus.textContent = 'Looking for a real place out there…'; });
       const search = chooseDestination({ origin: state.origin, target, cats: [...new Set(cats)], minKm: Math.max(0.15, minKm * 0.5), maxKm, rng });
       const [, chosen] = await Promise.all([ritual, search]);
       if (chosen.note) reading.push(chosen.note);
       const place = chosen.place;
-      if (place) reading.push('Candidates were kept away from motorways and ranked for history, water, greenery, quiet streets and changes in height. Shops are allowed, just not favoured.');
+      if (place) {
+        reading.push(chosen.barriersOk
+          ? 'Candidates were kept away from motorways and ranked for history, water, greenery, quiet streets and changes in height. Shops are allowed, just not favoured.'
+          : 'The motorway check could not be reached, so candidates were not screened for motorways. They were ranked for history, water, greenery, quiet streets and changes in height.');
+      }
 
       const dest = place ? { lat: place.lat, lon: place.lon } : target;
       const distKm = haversineKm(state.origin, dest);
@@ -957,31 +1015,41 @@
         dest, distKm, mode,
         estMin: Math.max(1, Math.round(distKm / DETOUR / SPEED_KMH[mode] * 60)),
         bearing: bearingBetween(state.origin, dest),
-        hex: primary, related,
+        hex: primary, related, lines,
         what: place ? (place.tags.name ? `${place.tags.name} (${kind})` : `${article(kind)} ${kind}`) : 'A point on the map, unverified',
         why: chosen.why && chosen.why.length ? 'Chosen for ' + chosen.why.join(', ') + '.' : '',
         reading, card: pick(rng, CARDS), arrival: pick(rng, ARRIVALS),
         savedId: null,
       };
       render();
+    } catch (err) {
+      failed = true;
+      console.error(err);
     } finally {
-      state.busy = false; el.drift.disabled = false; el.again.disabled = false; el.status.textContent = '';
+      state.busy = false; setBusy(false);
+      const msg = failed ? 'Something went wrong while drifting. Try "drift" again, or go back and change something.' : '';
+      el.status.textContent = msg;
+      el.rStatus.textContent = msg;
     }
   }
+  function setBusy(on) {
+    el.drift.disabled = on; el.again.disabled = on; el.back.disabled = on;
+  }
 
-  // Draws the six lines one at a time. Resolves when the last has appeared.
-  async function showCast(lines, primary, related) {
+  // Draws the six lines one at a time (or all at once when restoring). Resolves when the last has appeared.
+  async function showCast(lines, primary, related, animate = true) {
+    const wait = (ms) => sleep(REDUCED || !animate ? 0 : ms);
     setView('result');
     el.rBody.hidden = true;
     el.figures.textContent = '';
     const main = makeHexSvg('Hexagram ' + primary.n + ', ' + primary.name);
     el.figures.appendChild(main);
     for (let i = 0; i < 6; i++) {
-      await sleep(REDUCED ? 0 : 750);
+      await wait(750);
       addHexLine(main, i, lines[i] === 7 || lines[i] === 9, lines[i]);
     }
     if (related) {
-      await sleep(REDUCED ? 0 : 900);
+      await wait(900);
       const arrow = document.createElement('span');
       arrow.className = 'arrow'; arrow.textContent = '→'; arrow.setAttribute('aria-hidden', 'true');
       const wrap = document.createElement('div'); wrap.className = 'related';
@@ -990,7 +1058,7 @@
       wrap.appendChild(rs);
       el.figures.append(arrow, wrap);
     }
-    await sleep(REDUCED ? 0 : 600);
+    await wait(600);
   }
 
   // ---------- render ----------
@@ -1020,7 +1088,7 @@
 
     drawYou();
     const o = state.origin, d = r.dest;
-    L.polyline([[o.lat, o.lon], [d.lat, d.lon]], { color: '#e8912e', weight: 2, opacity: 0.9, dashArray: '2 9', lineCap: 'round', className: 'drift-line', interactive: false }).addTo(layers);
+    L.polyline([[o.lat, o.lon], [d.lat, d.lon]], { color: COLOR.dest, weight: 2, opacity: 0.9, dashArray: '2 9', lineCap: 'round', className: 'drift-line', interactive: false }).addTo(layers);
     const dest = L.marker([d.lat, d.lon], { icon: destIcon, title: r.hex.name }).addTo(layers);
     const label = document.createElement('span');
     label.textContent = r.what;
@@ -1032,7 +1100,44 @@
     el.panel.scrollTop = 0;
     if (isMobile()) el.panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
     el.rHexName.focus({ preventScroll: true });
+    saveSession();
   }
+
+  // ---------- the open result survives a reload of this tab (sessionStorage, cleared when the tab closes) ----------
+  function saveSession() {
+    if (!state.last || !state.origin) return;
+    try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ origin: state.origin, accuracy: state.accuracy, last: state.last, note: el.note.value })); } catch { /* private mode: no matter */ }
+  }
+  function clearSession() {
+    try { sessionStorage.removeItem(SESSION_KEY); } catch { /* nothing to clear */ }
+  }
+  const isPoint = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lon) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180;
+  async function restoreSession() {
+    let s;
+    try { s = JSON.parse(sessionStorage.getItem(SESSION_KEY)); } catch { return; }
+    const r = s && s.last;
+    const valid = r && isPoint(s.origin) && isPoint(r.dest) && Array.isArray(r.lines) && r.lines.length === 6 &&
+      r.lines.every((v) => [6, 7, 8, 9].includes(v)) && Array.isArray(r.reading) && Number.isFinite(r.distKm) && Object.hasOwn(SPEED_KMH, r.mode);
+    if (!valid) { clearSession(); return; }
+    // Rebuild the hexagrams from the lines rather than trusting stored names.
+    r.hex = hexFromYang(r.lines.map((v) => v === 7 || v === 9));
+    r.related = r.lines.some((v) => v === 6 || v === 9) ? hexFromYang(r.lines.map((v) => v === 6 || v === 7)) : null;
+    r.reading = r.reading.map(String);
+    ['what', 'why', 'card', 'arrival'].forEach((k) => { r[k] = String(r[k] ?? ''); });
+    r.bearing = bearingBetween(s.origin, r.dest);
+    r.estMin = Math.max(1, Math.round(r.distKm / DETOUR / SPEED_KMH[r.mode] * 60));
+    r.savedId = Number.isFinite(r.savedId) ? r.savedId : null;
+    state.origin = { lat: s.origin.lat, lon: s.origin.lon };
+    state.accuracy = Number.isFinite(s.accuracy) ? s.accuracy : null;
+    state.last = r;
+    removeHint();
+    collapseSection('where', 'as before');
+    await showCast(r.lines, r.hex, r.related, false);
+    render();
+    el.note.value = typeof s.note === 'string' ? s.note.slice(0, 600) : '';
+    saveSession();
+  }
+  el.note.addEventListener('input', saveSession);
 
   function links(r, withRoute) {
     const o = state.origin, d = r.dest;
@@ -1059,30 +1164,59 @@
   el.withRoute.addEventListener('change', updateLinks);
 
   // ---------- journal (localStorage only) ----------
+  // Every entry, whether stored or imported, passes through here: numbers checked, text trimmed to size.
+  function cleanEntry(e) {
+    if (!e || typeof e !== 'object') return null;
+    const p = { lat: Number(e.lat), lon: Number(e.lon) };
+    if (!isPoint(p)) return null;
+    const ts = Number.isFinite(Number(e.ts)) ? Number(e.ts) : Date.now();
+    const id = Number.isFinite(Number(e.id)) ? Number(e.id) : ts;
+    return { id, ts, title: String(e.title ?? 'A drift').slice(0, 120), what: String(e.what ?? '').slice(0, 300), lat: p.lat, lon: p.lon, note: String(e.note ?? '').slice(0, 600) };
+  }
   function loadJournal() {
     try {
       const a = JSON.parse(localStorage.getItem(STORE_KEY));
-      return Array.isArray(a) ? a.filter((e) => e && Number.isFinite(e.lat) && Number.isFinite(e.lon)) : [];
+      return Array.isArray(a) ? a.map(cleanEntry).filter(Boolean) : [];
     } catch { return []; }
   }
   function saveJournal(list) {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(list)); return true; } catch { return false; }
   }
+
+  // Forgetting is immediate, with a short window to take it back.
+  let undoTimer = null;
+  function journalSay(text) {
+    clearTimeout(undoTimer);
+    el.journalStatus.textContent = text;
+  }
+  function offerUndo(message, previous) {
+    journalSay(message + ' ');
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'linkish'; b.textContent = 'undo';
+    b.addEventListener('click', () => {
+      if (saveJournal(previous)) { renderJournal(); journalSay('Brought back.'); } else journalSay('This browser would not let me save.');
+    });
+    el.journalStatus.appendChild(b);
+    b.focus({ preventScroll: true });
+    undoTimer = setTimeout(() => { el.journalStatus.textContent = ''; }, 10000);
+  }
+
   function renderJournal() {
     const list = loadJournal().sort((a, b) => b.ts - a.ts);
     el.journalCount.textContent = list.length ? `(${list.length})` : '';
     el.forgetAll.hidden = !list.length;
+    el.exportJournal.hidden = !list.length;
     el.journal.textContent = '';
     list.forEach((e) => {
       const li = document.createElement('li');
       const t = document.createElement('time');
       t.textContent = new Date(e.ts).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
       const s = document.createElement('strong');
-      s.textContent = String(e.title || 'A drift');
+      s.textContent = e.title || 'A drift';
       const w = document.createElement('p');
-      w.textContent = String(e.what || '');
+      w.textContent = e.what;
       li.append(t, s, w);
-      if (e.note) { const n = document.createElement('p'); n.textContent = String(e.note); n.style.color = 'var(--text)'; li.appendChild(n); }
+      if (e.note) { const n = document.createElement('p'); n.className = 'journal__note'; n.textContent = e.note; li.appendChild(n); }
       const row = document.createElement('div'); row.className = 'row';
       const show = document.createElement('button'); show.type = 'button'; show.className = 'btn btn--small'; show.textContent = 'show';
       show.addEventListener('click', () => {
@@ -1092,7 +1226,12 @@
         if (isMobile()) document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
       const del = document.createElement('button'); del.type = 'button'; del.className = 'btn btn--small'; del.textContent = 'forget';
-      del.addEventListener('click', () => { saveJournal(loadJournal().filter((x) => x.id !== e.id)); memoryLayer.clearLayers(); renderJournal(); });
+      del.addEventListener('click', () => {
+        const before = loadJournal();
+        if (!saveJournal(before.filter((x) => x.id !== e.id))) { journalSay('This browser would not let me save.'); return; }
+        memoryLayer.clearLayers(); renderJournal();
+        offerUndo('Forgotten.', before);
+      });
       row.append(show, del);
       li.appendChild(row);
       el.journal.appendChild(li);
@@ -1102,20 +1241,54 @@
     const r = state.last;
     if (!r) return;
     const list = loadJournal();
-    const entry = {
+    const entry = cleanEntry({
       id: r.savedId || Date.now(), ts: r.savedId || Date.now(),
       title: `${r.hex.n} · ${r.hex.name}`, what: r.what,
-      lat: r.dest.lat, lon: r.dest.lon, note: el.note.value.trim().slice(0, 600),
-    };
+      lat: r.dest.lat, lon: r.dest.lon, note: el.note.value.trim(),
+    });
     const next = list.filter((x) => x.id !== entry.id).concat(entry);
     if (saveJournal(next)) {
       r.savedId = entry.id;
       el.keepStatus.textContent = 'Kept, on this device only.';
       renderJournal();
+      saveSession();
     } else el.keepStatus.textContent = 'This browser would not let me save.';
   });
+  el.note.addEventListener('input', () => { el.keepStatus.textContent = ''; });
   el.forgetAll.addEventListener('click', () => {
-    if (confirm('Forget every saved wandering on this device?')) { saveJournal([]); memoryLayer.clearLayers(); renderJournal(); }
+    const before = loadJournal();
+    if (!saveJournal([])) { journalSay('This browser would not let me save.'); return; }
+    memoryLayer.clearLayers(); renderJournal();
+    offerUndo('Every drift is forgotten.', before);
+  });
+
+  // Export and import, so a journal can move between browsers. The file is plain JSON.
+  el.exportJournal.addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(loadJournal(), null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `dereve-drifts-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    journalSay('Exported. The file holds your notes, so keep it somewhere private.');
+  });
+  el.importBtn.addEventListener('click', () => el.importJournal.click());
+  el.importJournal.addEventListener('change', async () => {
+    const file = el.importJournal.files[0];
+    el.importJournal.value = '';
+    if (!file) return;
+    if (file.size > 1000000) { journalSay('That file is too large to be a Dereve journal.'); return; }
+    let data;
+    try { data = JSON.parse(await file.text()); } catch { journalSay('That file could not be read as a Dereve journal.'); return; }
+    const incoming = (Array.isArray(data) ? data : []).slice(0, 2000).map(cleanEntry).filter(Boolean);
+    if (!incoming.length) { journalSay('No drifts were found in that file.'); return; }
+    const before = loadJournal();
+    const ids = new Set(before.map((x) => x.id));
+    const added = incoming.filter((x) => !ids.has(x.id) && ids.add(x.id));
+    if (!added.length) { journalSay('Those drifts are already here.'); return; }
+    if (!saveJournal(before.concat(added))) { journalSay('This browser would not let me save.'); return; }
+    renderJournal();
+    offerUndo(`Imported ${added.length} ${added.length === 1 ? 'drift' : 'drifts'}.`, before);
   });
 
   // ---------- actions ----------
@@ -1136,4 +1309,5 @@
 
   renderChips(false);
   renderJournal();
+  restoreSession();
 })();
